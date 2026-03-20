@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>¡Feliz Cumpleaños Patricia!</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            text-align: center;
+            cursor: pointer;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 30px;
+            border-radius: 15px;
+            border: 2px solid #ffffff;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+        }
+        h1 { margin-top: 0; color: #ffffff; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>✨ Noche de Estrellas ✨</h1>
+        <p>Haz clic para iniciar el espectáculo</p>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const ui = document.getElementById('ui');
+
+        let width, height;
+        let particles = [];
+        let fireworks = [];
+        let stars = [];
+        let textParticles = [];
+        let audioCtx = null;
+        let showText = false;
+
+        const colors = ['#ff0040', '#00ffcc', '#feff00', '#ff00ff', '#00ff00', '#ffffff', '#ff7700'];
+
+        function init() {
+            resize();
+            createStars();
+            animate();
+            ui.addEventListener('click', () => {
+                ui.style.display = 'none';
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                startShow();
+            });
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+
+        window.addEventListener('resize', resize);
+
+        // --- SONIDO ---
+        function playExplosionSound() {
+            if (!audioCtx) return;
+            const bufferSize = audioCtx.sampleRate * 0.4;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = buffer;
+
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(1000, audioCtx.currentTime);
+            filter.frequency.exponentialRampToValueAtTime(20, audioCtx.currentTime + 0.3);
+
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+
+            noise.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            noise.start();
+        }
+
+        class Star {
+            constructor() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.size = Math.random() * 1.5;
+                this.opacity = Math.random();
+                this.factor = Math.random() * 0.02;
+            }
+            draw() {
+                this.opacity += this.factor;
+                if (this.opacity > 1 || this.opacity < 0) this.factor *= -1;
+                ctx.fillStyle = `rgba(255, 255, 255, ${this.opacity})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color, targetX = null, targetY = null) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.alpha = 1;
+                this.size = targetX !== null ? 1.8 : 1.5; 
+                
+                if (targetX !== null) {
+                    this.targetX = targetX;
+                    this.targetY = targetY;
+                    this.vx = (Math.random() - 0.5) * 15;
+                    this.vy = (Math.random() - 0.5) * 15;
+                    this.friction = 0.9;
+                    this.isText = true;
+                } else {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * 5 + 1;
+                    this.vx = Math.cos(angle) * speed;
+                    this.vy = Math.sin(angle) * speed;
+                    this.friction = 0.95;
+                    this.isText = false;
+                }
+            }
+
+            update() {
+                if (this.isText) {
+                    let dx = this.targetX - this.x;
+                    let dy = this.targetY - this.y;
+                    this.vx += dx * 0.05;
+                    this.vy += dy * 0.05;
+                    this.vx *= this.friction;
+                    this.vy *= this.friction;
+                } else {
+                    this.vy += 0.05;
+                    this.vx *= this.friction;
+                    this.vy *= this.friction;
+                    this.alpha -= 0.012;
+                }
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+
+            draw() {
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                
+                if (this.isText) {
+                    // Resplandor blanco para las letras
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = "rgba(255, 255, 255, 0.8)";
+                }
+
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class Firework {
+            constructor(targetX, targetY, isText = false) {
+                this.x = Math.random() * width;
+                this.y = height;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.isText = isText;
+                this.speed = 4.5;
+                this.exploded = false;
+                let angle = Math.atan2(targetY - this.y, targetX - this.x);
+                this.vx = Math.cos(angle) * this.speed;
+                this.vy = Math.sin(angle) * this.speed;
+                this.color = isText ? "#ffffff" : colors[Math.floor(Math.random() * colors.length)];
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                if (Math.hypot(this.targetX - this.x, this.targetY - this.y) < 10) {
+                    this.explode();
+                    this.exploded = true;
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            explode() {
+                playExplosionSound();
+                if (this.isText) {
+                    createMessage();
+                } else {
+                    for (let i = 0; i < 90; i++) {
+                        particles.push(new Particle(this.x, this.y, this.color));
+                    }
+                }
+            }
+        }
+
+        function createMessage() {
+            const offscreenCanvas = document.createElement('canvas');
+            const offCtx = offscreenCanvas.getContext('2d');
+            offscreenCanvas.width = width;
+            offscreenCanvas.height = height;
+
+            const fontSize = Math.min(width / 11, 90);
+            // Fuente Arial Black para un cuerpo sólido
+            offCtx.font = `bold ${fontSize}px Arial Black, sans-serif`;
+            offCtx.fillStyle = "white";
+            offCtx.textAlign = "center";
+            offCtx.textBaseline = "middle";
+            
+            offCtx.fillText("FELIZ CUMPLEAÑOS", width/2, height/2 - fontSize/1.5);
+            offCtx.fillText("PATRICIA", width/2, height/2 + fontSize/1.5);
+
+            const imgData = offCtx.getImageData(0, 0, width, height).data;
+            
+            // Muestreo denso cada 2 píxeles para máxima nitidez
+            for (let y = 0; y < height; y += 2) {
+                for (let x = 0; x < width; x += 2) {
+                    const index = (y * width + x) * 4;
+                    if (imgData[index + 3] > 128) {
+                        // Color blanco puro para el mensaje
+                        textParticles.push(new Particle(width/2, height, "#ffffff", x, y));
+                    }
+                }
+            }
+        }
+
+        function createStars() {
+            for (let i = 0; i < 200; i++) stars.push(new Star());
+        }
+
+        function startShow() {
+            // Fuegos artificiales de colores antes del mensaje
+            const fwInterval = setInterval(() => {
+                if (!showText) {
+                    fireworks.push(new Firework(Math.random() * width, Math.random() * (height / 2) + 50));
+                }
+            }, 800);
+
+            // Aparición del mensaje blanco a los 7 segundos
+            setTimeout(() => {
+                showText = true;
+                fireworks.push(new Firework(width/2, height/2, true));
+            }, 7000);
+        }
+
+        function animate() {
+            // Rastro más oscuro para que el blanco resalte más
+            ctx.fillStyle = 'rgba(0, 0, 5, 0.18)';
+            ctx.fillRect(0, 0, width, height);
+
+            stars.forEach(star => star.draw());
+
+            fireworks.forEach((fw, i) => {
+                fw.update();
+                fw.draw();
+                if (fw.exploded) fireworks.splice(i, 1);
+            });
+
+            particles.forEach((p, i) => {
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) particles.splice(i, 1);
+            });
+
+            textParticles.forEach(tp => {
+                tp.update();
+                tp.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        init();
+    </script>
+</body>
+</html>
